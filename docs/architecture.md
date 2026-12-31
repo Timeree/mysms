@@ -3,13 +3,12 @@
 ```
 bin/mysms                    # 仓库内启动脚本（不安装也能跑）
 src/mysms/
-  cli.py                     # argparse 子命令：numbers / inbox / watch / platforms / telegram / update
+  cli.py                     # argparse 子命令：numbers / inbox / watch / platforms / update
   aggregator.py              # 并发调度平台适配器、去重、排序、错误隔离
   models.py                  # Number / Message 统一模型
   http.py                    # urllib Session：Cookie、gzip、浏览器请求头
   util.py                    # 验证码提取、时间格式化
   updater.py                 # Git fast-forward 自更新
-  telegram.py                # Telegram auth.sendCode 探测（可选依赖 telethon）
   platforms/
     base.py                  # Platform 抽象基类（含 messages_available 能力标记）
     __init__.py              # 自动发现：导入目录内所有模块，按 Platform.id 注册；导入失败记入 errors

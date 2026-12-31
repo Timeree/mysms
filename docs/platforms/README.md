@@ -29,7 +29,7 @@
 - `Platform.numbers()` 返回平台当前公开的全部号码，按国家/号码去重。
 - `Platform.messages(number)` 返回该号码的短信，新→旧排序；号码不存在返回 `[]`，不要抛错。
 - 短信正文公开不可读（被登录保护、Cloudflare 拦截、App Only）时，在适配器类上设置
-  `messages_available = False`（CLI `platforms` 与 `mysms telegram` 会据此过滤）。
+  `messages_available = False`（CLI `platforms` 会据此展示可用性）。
 - 失败用 `PlatformError("可读原因")`；网络层异常可直接抛出，聚合层会隔离并记录。
 - 主动限速：同一实例连续请求之间留 ≥0.3s；`watch` 场景可能每几秒轮询一次。
 - `Platform.id`、`name`、`url`、`countries` 类属性必填。
