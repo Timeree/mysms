@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
+import os
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from . import __version__
+from . import telegram as tg
 from .aggregator import Failure, collect_numbers, fetch_messages, locate
 from .models import Message, normalize_number
 from .platforms import discover
+from .telegram import TelegramError
 from .updater import UpdateError, update_repo
 from .util import extract_code, format_time
 
@@ -90,7 +95,7 @@ def cmd_inbox(args: argparse.Namespace) -> int:
         if not messages:
             print("没有短信", file=sys.stderr)
         _report_failures(failures)
-    return 0
+    return 1 if failures and not messages else 0
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
@@ -138,27 +143,85 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
 
 def cmd_platforms(args: argparse.Namespace) -> int:
-    entries = sorted(discover().values(), key=lambda cls: cls.id)
+    registry, errors = discover()
+    entries = sorted(registry.values(), key=lambda cls: cls.id)
     if args.json:
         _emit_json(
-            [
-                {
-                    "id": cls.id,
-                    "name": cls.name,
-                    "url": cls.url,
-                    "countries": list(cls.countries),
-                }
-                for cls in entries
-            ]
+            {
+                "platforms": [
+                    {
+                        "id": cls.id,
+                        "name": cls.name,
+                        "url": cls.url,
+                        "countries": list(cls.countries),
+                        "messages_available": getattr(cls, "messages_available", True),
+                    }
+                    for cls in entries
+                ],
+                "errors": [{"module": name, "error": error} for name, error in sorted(errors.items())],
+            }
         )
         return 0
+    for name, error in sorted(errors.items()):
+        print(f"! {name}: 适配器加载失败：{error}", file=sys.stderr)
     if not entries:
         print("没有已注册的平台适配器", file=sys.stderr)
         return 0
     _table(
-        ["ID", "COUNTRIES", "NAME", "URL"],
-        [[cls.id, ",".join(cls.countries) or "*", cls.name, cls.url] for cls in entries],
+        ["ID", "MESSAGES", "NAME", "URL"],
+        [[cls.id, "yes" if getattr(cls, "messages_available", True) else "no", cls.name, cls.url] for cls in entries],
     )
+    return 0
+
+
+def cmd_telegram(args: argparse.Namespace) -> int:
+    state = Path(args.state).expanduser() if args.state else tg.default_state_path()
+    proxies = tg.load_proxies(args.proxy, args.proxy_file)
+    api_id = args.api_id or int(os.environ.get("MYSMS_TG_API_ID", tg.DEFAULT_API_ID))
+    api_hash = args.api_hash or os.environ.get("MYSMS_TG_API_HASH", tg.DEFAULT_API_HASH)
+    candidates = tg.pick_candidates(
+        args.count, args.platform, countries=args.country, seed=args.seed, state_path=state
+    )
+    if not candidates:
+        print("没有可测试的新号码", file=sys.stderr)
+        return 1
+
+    def on_result(record: dict[str, Any]) -> None:
+        if args.json:
+            return
+        if record.get("code_type"):
+            status = record["code_type"]
+            if "received" in record:
+                status += f" 收到短信={record['received']}"
+        else:
+            status = record.get("error", "未知")
+        print(f"{record['platform']}  {record['number']}  {status}", flush=True)
+
+    outcome = asyncio.run(
+        tg.probe(
+            candidates=candidates,
+            proxies=proxies,
+            api_id=api_id,
+            api_hash=api_hash,
+            interval=args.interval,
+            wait=args.wait,
+            poll=args.poll,
+            state_path=state,
+            on_result=on_result,
+        )
+    )
+    if args.json:
+        _emit_json(outcome.results)
+    else:
+        counts: dict[str, int] = {}
+        for record in outcome.results:
+            label = record.get("code_type") or record.get("error", "未知").split(":", 1)[0]
+            counts[label] = counts.get(label, 0) + 1
+        print(f"测试 {len(outcome.results)} 个号码，结果写入 {state}")
+        for label, amount in sorted(counts.items()):
+            print(f"  {label}: {amount}")
+    if outcome.stopped:
+        print(f"提前停止：{outcome.stopped}", file=sys.stderr)
     return 0
 
 
@@ -213,6 +276,22 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("--json", action="store_true")
     command.set_defaults(handler=cmd_platforms)
 
+    command = sub.add_parser("telegram", help="向随机号码请求 Telegram 登录验证码并检查短信")
+    command.add_argument("--count", type=int, default=10, metavar="N")
+    command.add_argument("-p", "--platform", action="append", metavar="ID", help="只从指定平台抽号，可重复")
+    command.add_argument("--country", action="append", metavar="CC", help="只抽指定国家码的号码，可重复")
+    command.add_argument("--seed", type=int, metavar="N")
+    command.add_argument("--proxy", action="append", metavar="URL", help="socks5://host:port，可重复；也可用 MYSMS_TG_PROXY")
+    command.add_argument("--proxy-file", metavar="FILE")
+    command.add_argument("--interval", type=float, default=3.0, metavar="SEC")
+    command.add_argument("--wait", type=float, default=45.0, metavar="SEC", help="发送后等待短信的秒数")
+    command.add_argument("--poll", type=float, default=4.0, metavar="SEC")
+    command.add_argument("--state", metavar="FILE", help="结果 JSONL 路径")
+    command.add_argument("--api-id", type=int)
+    command.add_argument("--api-hash")
+    command.add_argument("--json", action="store_true")
+    command.set_defaults(handler=cmd_telegram)
+
     command = sub.add_parser("update", help="从 Git 拉取更新")
     command.add_argument("remote", nargs="?", help="远程名，默认 upstream 或 origin")
     command.add_argument("--check", action="store_true", help="只检查，不更新")
@@ -232,6 +311,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         return handler(args)
-    except (ValueError, LookupError, UpdateError) as exc:
+    except (ValueError, LookupError, UpdateError, TelegramError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 1

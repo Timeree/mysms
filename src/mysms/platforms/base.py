@@ -15,6 +15,7 @@ class Platform(ABC):
     name: ClassVar[str]
     url: ClassVar[str]
     countries: ClassVar[tuple[str, ...]] = ()
+    messages_available: ClassVar[bool] = True
 
     @abstractmethod
     def numbers(self) -> list[Number]:

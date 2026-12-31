@@ -20,15 +20,17 @@ class Failure:
         return {"platform": self.platform, "error": self.error}
 
 
-def _select(platform_ids: list[str] | None) -> dict[str, type[Platform]]:
-    registry = discover()
+def _select(platform_ids: list[str] | None) -> tuple[dict[str, type[Platform]], list[Failure]]:
+    registry, errors = discover()
+    failures = [Failure(name, f"适配器加载失败：{error}") for name, error in sorted(errors.items())]
     if not platform_ids:
-        return dict(sorted(registry.items()))
+        return dict(sorted(registry.items())), failures
     unknown = [item for item in platform_ids if item not in registry]
     if unknown:
+        details = ", ".join(f"{item}（{errors[item]}）" if item in errors else item for item in unknown)
         available = ", ".join(sorted(registry)) or "无"
-        raise ValueError(f"未知平台 {', '.join(unknown)}；可用平台：{available}")
-    return {item: registry[item] for item in platform_ids}
+        raise ValueError(f"未知平台 {details}；可用平台：{available}")
+    return {item: registry[item] for item in platform_ids}, failures
 
 
 def _gather(jobs: dict[str, Callable[[], list[T]]]) -> tuple[list[T], list[Failure]]:
@@ -47,9 +49,10 @@ def _gather(jobs: dict[str, Callable[[], list[T]]]) -> tuple[list[T], list[Failu
 
 
 def collect_numbers(platform_ids: list[str] | None = None) -> tuple[list[Number], list[Failure]]:
-    selected = _select(platform_ids)
+    selected, failures = _select(platform_ids)
     jobs = {pid: (lambda cls=cls: cls().numbers()) for pid, cls in selected.items()}
-    raw, failures = _gather(jobs)
+    raw, errors = _gather(jobs)
+    failures.extend(errors)
     seen: set[tuple[str, str]] = set()
     numbers: list[Number] = []
     for item in raw:
@@ -76,12 +79,14 @@ def fetch_messages(number: str, platform_ids: list[str] | None = None) -> tuple[
     target = normalize_number(number)
     failures: list[Failure] = []
     if platform_ids:
-        selected = _select(platform_ids)
+        selected, errors = _select(platform_ids)
+        failures.extend(errors)
     else:
         platform_ids, failures = locate(target)
         if not platform_ids and not failures:
             raise LookupError(f"没有平台列出号码 {target}")
-        selected = _select(platform_ids) if platform_ids else {}
+        selected, errors = _select(platform_ids) if platform_ids else ({}, [])
+        failures.extend(errors)
     jobs = {pid: (lambda cls=cls: cls().messages(target)) for pid, cls in selected.items()}
     raw, errors = _gather(jobs)
     failures.extend(errors)
