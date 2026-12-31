@@ -14,6 +14,7 @@
 | receive_sms_io | receive-sms.io | 126 | yes | [`receive_sms_io.md`](receive_sms_io.md) |
 | receivesmsonline | receivesmsonline.net | 9 | yes | [`receivesmsonline.md`](receivesmsonline.md) |
 | smspva | smspva.com（免费号码） | 52 | yes | [`smspva.md`](smspva.md) |
+| getvirtualphonenumber | getvirtualphonenumber.com | 32 | yes | [`getvirtualphonenumber.md`](getvirtualphonenumber.md) |
 | quackr | quackr.io | 8984 | no（接口被 Turnstile 拦截） | [`quackr.md`](quackr.md) |
 | sms24 | sms24.me | 1318 | no（短信页 Cloudflare 403） | [`sms24.md`](sms24.md) |
 | receivesms24 | receivesms24.com | 27 | no（仅 App） | [`receivesms24.md`](receivesms24.md) |
